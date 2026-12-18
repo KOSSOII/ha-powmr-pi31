@@ -26,6 +26,11 @@ QVFW = bytes.fromhex("28 56 45 52 46 57 3A 30 30 31 33 38 2E 30 31 7E 1C 0D")
 QVFW2 = bytes.fromhex("28 56 45 52 46 57 32 3A 30 30 30 30 30 2E 30 30 B6 DB 0D")
 
 
+def framed(payload):
+    value = ("(" + payload).encode("ascii")
+    return value + protocol.crc_bytes(value) + b"\r"
+
+
 class FakePort:
     def __init__(self, responses):
         self.responses = responses
@@ -93,6 +98,7 @@ class ProtocolTest(unittest.TestCase):
             "battery_soc": 100, "battery_charge_current": 0,
             "battery_discharge_current": 0, "inverter_temperature": 48,
             "pv_power": 1, "battery_power": 0, "ac_charging": True,
+            "output_current": 1.199, "output_power_factor": 0.756,
             "pv_charging": False, "float_charging": True,
         }
         for key, value in expected.items():
@@ -112,6 +118,8 @@ class ProtocolTest(unittest.TestCase):
         s = protocol.parse_status(" ".join(p))
         self.assertEqual(s["battery_current"], -10)
         self.assertEqual(s["battery_power"], -282)
+        self.assertEqual(s["battery_discharge_power"], 282)
+        self.assertEqual(s["battery_charge_power"], 0)
 
     def test_corrupt_or_malformed_status(self):
         for data in ("PI31", "0 0 0", QPIGS_PAYLOAD[1:].replace("28.20", "NaN")):
@@ -131,7 +139,7 @@ class ProtocolTest(unittest.TestCase):
     def test_probe_and_poll(self):
         fp = FakePort({protocol.request(k): v for k, v in {
             "QPI": PI, "QPIGS": QPIGS, "QID": QID, "QVFW": QVFW,
-            "QPIRI": QPIRI, "QMOD": QMOD,
+            "QPIRI": QPIRI, "QMOD": QMOD, "QPIWS": framed("0" * 32),
         }.items()})
         with patch.object(transport, "open_port", lambda *_: contextlib.nullcontext(fp)):
             self.assertEqual(transport.probe("/dev/fake", 2400)["firmware"], "00138.01")
@@ -141,7 +149,61 @@ class ProtocolTest(unittest.TestCase):
             self.assertEqual(s["battery_float_voltage"], 27)
             fp.writes.clear()
             client.read()
+            self.assertEqual(fp.writes, [protocol.request("QPIGS"), protocol.request("QMOD"), protocol.request("QPIWS")])
+            self.assertEqual(client._extra_results["QPIWS"]["status"], "ok")
+
+    def test_output_zero_and_invalid_pf(self):
+        p = QPIGS_PAYLOAD[1:].split()
+        p[2], p[4], p[5] = "0.0", "0000", "0000"
+        s = protocol.parse_status(" ".join(p))
+        self.assertEqual(s["output_current"], 0)
+        self.assertNotIn("output_power_factor", s)
+        p[2], p[4], p[5] = "230.0", "0010", "0011"
+        self.assertNotIn("output_power_factor", protocol.parse_status(" ".join(p)))
+
+    def test_extra_query_layouts(self):
+        self.assertEqual(protocol.parse_extra("QET", "00001234"), {"pv_total_energy_wh": 1234})
+        self.assertEqual(protocol.parse_extra("QLT", "00005678"), {"output_total_energy_wh": 5678})
+        self.assertEqual(protocol.parse_extra("QPIWS", "0" * 32), {})
+        self.assertEqual(protocol.parse_extra("QPIGS2", "0 0.0 0.0 0 00000000"), {})
+        q1 = "00000 00000 01 01 00 030 027 028 029 00 00 000 0031 0364 0000 00.00 11"
+        self.assertEqual(protocol.parse_extra("Q1", q1), {"q1_fan_speed": 31, "q1_charge_stage": "Bulk"})
+        self.assertEqual(protocol.parse_extra("Q1", q1 + " 0"), {})
+        for command, value in (("QET", "0000"), ("QPIWS", "0123"), ("Q1", "0 1 2")):
+            with self.assertRaises(protocol.ProtocolError):
+                protocol.parse_extra(command, value)
+
+    def test_optional_queries_are_serialized_and_nak_is_not_retried(self):
+        fp = FakePort({protocol.request(k): v for k, v in {
+            "QPIGS": QPIGS, "QMOD": QMOD, "QPIRI": QPIRI,
+            "QPIWS": framed("NAK"), "Q1": framed("NAK"),
+            "QET": framed("00000015"), "QLT": framed("00000100"),
+            "QPIGS2": framed("NAK"),
+        }.items()})
+        with patch.object(transport, "open_port", lambda *_: contextlib.nullcontext(fp)):
+            client = transport.InverterClient("/dev/fake", 2400)
+            for _ in range(7):
+                fp.writes.clear()
+                data = client.read()
+                self.assertLessEqual(len(fp.writes), 3)
+            self.assertEqual(data["extra_queries"]["QPIWS"]["status"], "unsupported (NAK)")
+            self.assertEqual(data["pv_total_energy_wh"], 15)
+            self.assertEqual(data["output_total_energy_wh"], 100)
             self.assertEqual(fp.writes, [protocol.request("QPIGS"), protocol.request("QMOD")])
+
+    def test_optional_timeout_does_not_break_main_poll(self):
+        fp = FakePort({protocol.request("QPIGS"): QPIGS, protocol.request("QMOD"): QMOD,
+                       protocol.request("QPIRI"): QPIRI})
+        real_query = transport.query
+        def short_query(port, command, timeout=1.6):
+            return real_query(port, command, timeout=0.005)
+        with patch.object(transport, "open_port", lambda *_: contextlib.nullcontext(fp)), patch.object(transport, "query", short_query):
+            client = transport.InverterClient("/dev/fake", 2400)
+            client.read()
+            data = client.read()
+            self.assertEqual(data["grid_voltage"], 236)
+            self.assertEqual(data["extra_queries"]["QPIWS"]["status"], "no valid reply")
+            self.assertGreater(client._extra_due["QPIWS"], transport.time.monotonic() + 290)
 
     def test_timeout_and_reconnect(self):
         fp = FakePort({protocol.request("QPIGS"): QPIGS,

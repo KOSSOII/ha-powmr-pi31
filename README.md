@@ -26,7 +26,8 @@ Use the same communication port and inverter communication mode that already res
 - Automatic retries after the adapter/inverter comes back online.
 - In-place serial connection reconfiguration without changing existing entity IDs.
 - English and Russian setup dialogs.
-- Grid presence binary sensor, operating mode, input/output voltage and frequency, output W/VA, load, battery voltage/current/SOC, PV telemetry and read-only settings.
+- Grid presence binary sensor, operating mode, input/output voltage and frequency, output W/VA, estimated output RMS current, power factor, load, battery voltage/current/SOC, estimated charge/discharge power, PV telemetry and read-only settings.
+- Local integration artwork and optional diagnostic probes for additional telemetry.
 
 <!-- ha-marketplace:exclude-start -->
 ## Install through Home Assistant Marketplace
@@ -50,10 +51,10 @@ Choose only the serial adapter connected to the inverter, not another USB coordi
 |---|---|
 | Serial port | Select the connected adapter |
 | Baud | 2400 (8N1) |
-| Polling interval | 2 seconds |
+| Polling interval | 2 seconds (minimum 1 second) |
 | Grid presence threshold | 100 V |
 
-The setup sends QPI and QPIGS and checks the responses. QID and QVFW are queried for device identity and firmware. The integration sends only the supported read-only queries.
+The setup sends QPI and QPIGS and checks the responses. QID and QVFW are queried for device identity and firmware. The integration sends only allowlisted read-only queries.
 
 Prefer a verified `/dev/serial/by-path/...` when several identical USB converters do not have unique serial identifiers. Otherwise a stable unique `/dev/serial/by-id/...` is usually suitable. The raw names `/dev/ttyUSB0`, `/dev/ttyUSB1` may change after reboot.
 
@@ -67,10 +68,19 @@ To change the connection, open the integration entry menu and choose **Reconfigu
 | QPIGS | Main telemetry |
 | QMOD | Operating mode |
 | QPIRI | Read-only configuration and rating information, around once a minute |
+| QPIWS, Q1 | Optional warning/status and supplementary telemetry, about every 30 seconds if supported |
+| QET, QLT | Optional cumulative PV and load energy counters, about every 5 minutes if supported |
+| QPIGS2 | Optional additional telemetry, about every 5 minutes; raw response only |
+
+Optional probes are staggered (at most one per polling cycle, excluding the rating cycle). A verified NAK suppresses that command until the integration reloads; missing or invalid responses are retried after five minutes. Optional replies and their status are available under `last_data.extra_queries` in the integration diagnostics export. See [telemetry research](docs/telemetry.md) for related integrations and firmware differences.
 
 Grid presence means measured grid voltage is at or above the configured threshold, not that the grid meets all quality requirements. The mode reported by QMOD is separate. Battery net current uses charge minus discharge; estimated battery power is voltage times that net current. The inverter's SOC may differ from the BMS SOC.
 
-Main telemetry becomes unavailable when communication fails rather than being set to zero. Optional query failures do not prevent main telemetry polling. The actual polling interval may increase with timeouts. Several lower-priority diagnostic entities are disabled by default.
+Output current is estimated from apparent power divided by output voltage (VA/V), and power factor is active/apparent power (a unitless ratio, unavailable when apparent power is zero or the fields are inconsistent). Estimated DC charge/discharge powers use battery voltage times the reported DC currents. **Actual AC grid input current is not available via the confirmed QPIGS layout.** The rated grid current in QPIRI is a configuration/rating value, not a live measurement.
+
+Q1 fan speed/charge stage and QET/QLT energy counters are experimental, disabled by default, and not yet confirmed on the target firmware. Enable these entities only after comparing their diagnostics with the inverter. QPIWS and QPIGS2 remain diagnostic-only until their field/bit mappings are confirmed.
+
+Main telemetry becomes unavailable when communication fails rather than being set to zero. Optional query failures do not prevent main telemetry polling. The actual polling interval may increase with timeouts. Raw QPIGS/QPIRI and status-code entities are disabled by default so that changing packets do not clutter entity activity. Existing installations retain registry choices: disable any already-enabled raw entities in Settings > Devices & services > Entities if you do not need them. Raw payloads remain available in downloaded diagnostics.
 
 Temperature, PV fields and flags follow the conventional PI30/PI31 layout and must be compared with the physical device before relying on them. Not all inverter firmware variants report identical data. Do not use this integration as a safety/protection system or as a replacement for BMS protection.
 
@@ -91,7 +101,7 @@ Run the protocol regression and port-selection tests with Python 3.12 or newer:
 python -m unittest discover -s tests -v
 ```
 
-The tests cover CRC, captured protocol layouts, fragmented responses, echo, malformed frames, connection recovery using a fake serial port, and selection of two identical USB adapters. The QID fixture is synthetic; it contains no real device identifier. A running Home Assistant instance and physical inverter are required for end-to-end testing.
+The 20 tests cover CRC, captured protocol layouts, derived measurements, supplementary response validation and scheduling, fragmented responses, echo, malformed frames, connection recovery using a fake serial port, and selection of two identical USB adapters. The QID fixture is synthetic; it contains no real device identifier. A running Home Assistant instance and physical inverter are required for end-to-end testing.
 
 See [issues](https://github.com/KOSSOII/ha-powmr-pi31/issues) for bugs and feature requests.
 

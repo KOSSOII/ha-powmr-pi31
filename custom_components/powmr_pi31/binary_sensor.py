@@ -8,6 +8,7 @@ BINARY_SENSORS = (
     BinarySensorEntityDescription(key="grid_present", name="Grid present", device_class=DC.POWER, icon="mdi:transmission-tower"),
     BinarySensorEntityDescription(key="line_mode", name="Line mode"),
     BinarySensorEntityDescription(key="battery_mode", name="Battery mode"),
+    BinarySensorEntityDescription(key="fault_mode", name="Fault mode", device_class=DC.PROBLEM),
     BinarySensorEntityDescription(key="load_on", name="Load on", device_class=DC.POWER),
     BinarySensorEntityDescription(key="charging", name="Battery charging", device_class=DC.BATTERY_CHARGING),
     BinarySensorEntityDescription(key="ac_charging", name="AC charging", device_class=DC.BATTERY_CHARGING),

@@ -20,7 +20,7 @@ _LOGGER = logging.getLogger(__name__)
 def polling_schema(values):
     return {
         vol.Required(CONF_INTERVAL, default=values.get(CONF_INTERVAL, DEFAULT_INTERVAL)):
-            vol.All(vol.Coerce(int), vol.Range(min=2, max=300)),
+            vol.All(vol.Coerce(int), vol.Range(min=1, max=300)),
         vol.Required(CONF_GRID_THRESHOLD, default=values.get(CONF_GRID_THRESHOLD, DEFAULT_GRID_THRESHOLD)):
             vol.All(vol.Coerce(int), vol.Range(min=10, max=230)),
     }

@@ -7,7 +7,7 @@ from threading import Lock
 from .const import BAUD_RATES
 from .protocol import (
     ProtocolError, UnsupportedCommand, decode, parse_mode, parse_rating,
-    parse_status, request, validate,
+    parse_status, parse_extra, EXTRA_COMMANDS, request, validate,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -108,11 +108,42 @@ class InverterClient:
         self._lock = Lock()
         self._rating = {}
         self._rating_time = -float("inf")
+        self._extra_due = {command: 0.0 for command in EXTRA_COMMANDS}
+        self._extra_values = {}
+        self._extra_results = {}
+        self._extra_cursor = 0
 
     def probe_connection(self, path, baud):
         """Test a prospective connection without racing the current poll."""
         with self._lock:
             return probe(path, baud)
+
+    def _read_extra(self, port):
+        """Run at most one supplementary query per cycle, with round-robin fairness."""
+        now = time.monotonic()
+        for offset in range(len(EXTRA_COMMANDS)):
+            index = (self._extra_cursor + offset) % len(EXTRA_COMMANDS)
+            command = EXTRA_COMMANDS[index]
+            if now < self._extra_due[command]:
+                continue
+            self._extra_cursor = (index + 1) % len(EXTRA_COMMANDS)
+            try:
+                payload = query(port, command, timeout=1.2)
+                values = parse_extra(command, payload)
+            except UnsupportedCommand:
+                self._extra_due[command] = float("inf")  # Explicit NAK: retry only on reload.
+                self._extra_values.pop(command, None)
+                self._extra_results[command] = {"status": "unsupported (NAK)"}
+            except ProtocolError as err:
+                self._extra_due[command] = time.monotonic() + 300
+                self._extra_values.pop(command, None)
+                self._extra_results[command] = {"status": "no valid reply", "detail": str(err)}
+            else:
+                self._extra_values[command] = values
+                self._extra_results[command] = {"status": "ok", "response": payload}
+                delay = 30 if command in ("Q1", "QPIWS") else 300
+                self._extra_due[command] = time.monotonic() + delay
+            break
 
     def read(self):
         with self._lock, open_port(self.path, self.baud) as port:
@@ -122,5 +153,10 @@ class InverterClient:
             if now - self._rating_time >= 60:
                 self._rating = optional(port, "QPIRI", parse_rating)
                 self._rating_time = now
+            else:
+                self._read_extra(port)
             data.update(self._rating)
+            for values in self._extra_values.values():
+                data.update(values)
+            data["extra_queries"] = {command: dict(result) for command, result in self._extra_results.items()}
             return data
