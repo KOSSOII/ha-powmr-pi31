@@ -1,0 +1,44 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect PowMr PI31",
+        "description": "Select only your inverter's USB–RS485 adapter. With identical adapters choose the correct /dev/ttyUSB0, /dev/ttyUSB1 or stable /dev/serial/by-path/. The list also shows by-id links and their current targets. Do not select the Zigbee coordinator. QPI and QPIGS are tested.",
+        "data": {
+          "port": "Serial port",
+          "baud": "Baud rate (8N1)",
+          "interval": "Polling interval (seconds)",
+          "grid_threshold": "Grid presence threshold (V)"
+        }
+      },
+      "reconfigure": {
+        "title": "Change PowMr connection",
+        "description": "Select only your inverter's USB–RS485 adapter. With identical adapters choose the correct /dev/ttyUSB0, /dev/ttyUSB1 or stable /dev/serial/by-path/. The list also shows by-id links and their current targets. Do not select the Zigbee coordinator. QPI and QPIGS are tested.",
+        "data": {
+          "port": "Serial port",
+          "baud": "Baud rate (8N1)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "No valid PI30/PI31 response. Check the port, baud rate, A/B wiring, inverter communication mode and Home Assistant logs.",
+      "invalid_config": "Enter a Linux /dev/ serial port and a supported baud rate.",
+      "port_in_use": "This serial port is already configured for another PowMr entry.",
+      "different_device": "A different inverter responded. Select the original device."
+    },
+    "abort": {
+      "already_configured": "This inverter or serial port is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PowMr polling options",
+        "data": {
+          "interval": "Polling interval (seconds)",
+          "grid_threshold": "Grid presence threshold (V)"
+        }
+      }
+    }
+  }
+}
